@@ -60,6 +60,22 @@ def test_second_user_can_log_in_with_generated_username(client, mock_db):
     assert first.get("failed_login_attempts", 0) == 0
 
 
+def test_failed_login_as_second_user_does_not_lock_first_user(client, mock_db):
+    _signup(client, mock_db, "alice@gmail.com", "password-one-111")
+    _signup(client, mock_db, "alice@outlook.com", "password-two-222")
+
+    resp = client.post(
+        "/api/auth/login", json={"username": "alice2", "password": "wrong-password"}
+    )
+    assert resp.status_code == 401
+
+    # The failed attempt is counted on alice2, not on alice
+    first = mock_db.users.find_one({"email": "alice@gmail.com"})
+    second = mock_db.users.find_one({"email": "alice@outlook.com"})
+    assert first.get("failed_login_attempts", 0) == 0
+    assert second.get("failed_login_attempts", 0) == 1
+
+
 @patch("routes.auth.id_token.verify_oauth2_token")
 def test_google_signup_gets_unique_username(mock_verify, client, mock_db):
     mock_db.users.insert_one({"email": "alice@gmail.com", "username": "alice"})
