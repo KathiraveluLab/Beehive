@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify, current_app
 from datetime import datetime, timedelta, timezone
+import re
 import secrets
 import bcrypt
 from google.oauth2 import id_token
@@ -28,6 +29,21 @@ auth_bp = Blueprint("auth", __name__)
 OTP_VERIFICATION_WINDOW_SECONDS = 600  # 10 minutes
 OTP_MAX_VERIFY_ATTEMPTS = 5
 OTP_VERIFY_LOCKOUT_SECONDS = 300  # 5 minutes
+
+
+def _unique_username(base: str) -> str:
+    """Return base if free, else base + smallest free number (alice2, alice3...)."""
+    pattern = f"^{re.escape(base)}[0-9]*$"
+    taken = {
+        u["username"]
+        for u in db.users.find({"username": {"$regex": pattern}}, {"username": 1})
+    }
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base}{suffix}" in taken:
+        suffix += 1
+    return f"{base}{suffix}"
 
 
 def _validate_otp_verification(email: str):
@@ -385,7 +401,7 @@ def set_password():
         now_utc = datetime.now(timezone.utc)
         user_id = db.users.insert_one({
             "email": email,
-            "username": email.split("@")[0],
+            "username": _unique_username(email.split("@")[0]),
             "password": hashed,
             "role": role,
             "created_at": now_utc,
@@ -469,7 +485,7 @@ def google_auth():
         now_utc = datetime.now(timezone.utc)
         result = db.users.insert_one({
             "email": email,
-            "username": name or email.split("@")[0],
+            "username": _unique_username(name or email.split("@")[0]),
             "password": None,
             "role": role,
             "provider": "google",
