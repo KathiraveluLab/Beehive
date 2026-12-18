@@ -154,8 +154,9 @@ def list_users():
             })
 
         return jsonify({"users": users, "totalCount": total_count}), 200
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    except ValueError:
+        logger.warning("Invalid parameters for listing users", exc_info=True)
+        return jsonify({"error": "Invalid request parameters"}), 400
     except Exception:
         logger.error("Error listing users", exc_info=True)
         return jsonify({"error": "Failed to list users"}), 500
