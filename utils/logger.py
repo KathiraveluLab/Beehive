@@ -93,9 +93,9 @@ class Logger:
         """Log an info message."""
         self.logger.info(message)
     
-    def warning(self, message: str):
+    def warning(self, message: str, exc_info: bool = False):
         """Log a warning message."""
-        self.logger.warning(message)
+        self.logger.warning(message, exc_info=exc_info)
     
     def error(self, message: str, exc_info: bool = False):
         """Log an error message."""

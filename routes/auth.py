@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify, current_app
 from datetime import datetime, timedelta, timezone
+import re
 import secrets
 import bcrypt
 from google.oauth2 import id_token
@@ -28,6 +29,21 @@ auth_bp = Blueprint("auth", __name__)
 OTP_VERIFICATION_WINDOW_SECONDS = 600  # 10 minutes
 OTP_MAX_VERIFY_ATTEMPTS = 5
 OTP_VERIFY_LOCKOUT_SECONDS = 300  # 5 minutes
+
+
+def _unique_username(base: str) -> str:
+    """Return base if free, else base + smallest free number (alice2, alice3...)."""
+    pattern = f"^{re.escape(base)}[0-9]*$"
+    taken = {
+        u["username"]
+        for u in db.users.find({"username": {"$regex": pattern}}, {"username": 1})
+    }
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base}{suffix}" in taken:
+        suffix += 1
+    return f"{base}{suffix}"
 
 
 def _validate_otp_verification(email: str):
@@ -230,7 +246,7 @@ def complete_signup():
         # Check for differentiating usernames and emails, prevent @ in username
         if("@" in username):
             return jsonify({"error": "Username cannot contain '@' symbol"}), 400
-        password = sanitize_string(data.get("password"))
+        password = sanitize_string(data.get("password"), check_operators=False)
     except ValidationError as e:
         current_app.logger.warning("SIGNUP VALIDATION ERROR")
         return jsonify({"error": str(e)}), 400
@@ -288,7 +304,7 @@ def login():
         identifier = sanitize_string(data.get("username"))
         if identifier and "@" in identifier:
             identifier = validate_email(identifier)
-        password = sanitize_string(data.get("password"))
+        password = sanitize_string(data.get("password"), check_operators=False)
     except ValidationError as e:
         current_app.logger.warning("LOGIN VALIDATION ERROR: %s", e)
         return jsonify({"error": "Invalid input"}), 400
@@ -353,10 +369,8 @@ def set_password():
 
     try:
         email = validate_email(data.get("email"))
-        password = sanitize_string(data.get("password"))
+        password = sanitize_string(data.get("password"), check_operators=False)
         purpose = sanitize_string(data.get("purpose"), field_name="purpose").lower()
-        if purpose not in ["signup", "reset"]:
-            return jsonify({"error": "Invalid purpose"}), 400
     except ValidationError as e:
         current_app.logger.warning("SET PASSWORD VALIDATION ERROR")
         return jsonify({"error": str(e)}), 400
@@ -385,7 +399,7 @@ def set_password():
         now_utc = datetime.now(timezone.utc)
         user_id = db.users.insert_one({
             "email": email,
-            "username": email.split("@")[0],
+            "username": _unique_username(email.split("@")[0]),
             "password": hashed,
             "role": role,
             "created_at": now_utc,
@@ -406,7 +420,7 @@ def set_password():
 
         db.users.update_one(
             {"email": email},
-            {"$set": {"password": hashed}}
+            {"$set": {"password": hashed, "password_changed_at": datetime.now(timezone.utc)}}
         )
 
         # Cleanup OTPs after successful reset
@@ -414,9 +428,6 @@ def set_password():
 
         user_id = existing_user["_id"]
         role = existing_user.get("role", "user")
-
-    else:
-        return jsonify({"error": "Invalid purpose"}), 400
 
     token = create_access_token(
         user_id=str(user_id),
@@ -469,7 +480,7 @@ def google_auth():
         now_utc = datetime.now(timezone.utc)
         result = db.users.insert_one({
             "email": email,
-            "username": name or email.split("@")[0],
+            "username": _unique_username(name or email.split("@")[0]),
             "password": None,
             "role": role,
             "provider": "google",
@@ -524,8 +535,12 @@ def change_password():
     data = request.get_json(force=True)
 
     try:
-        current_password = sanitize_string(data.get("current_password"), field_name="current_password")
-        new_password = sanitize_string(data.get("new_password"), field_name="new_password")
+        current_password = sanitize_string(
+            data.get("current_password"), field_name="current_password", check_operators=False
+        )
+        new_password = sanitize_string(
+            data.get("new_password"), field_name="new_password", check_operators=False
+        )
     except ValidationError as e:
         return jsonify({"error": str(e)}), 400
 
@@ -552,6 +567,13 @@ def change_password():
         return jsonify({"error": "New password must be different from current password"}), 400
 
     hashed = bcrypt.hashpw(new_password.encode(), bcrypt.gensalt())
-    db.users.update_one({"_id": user_id}, {"$set": {"password": hashed, "last_active": datetime.now(timezone.utc)}})
+    now_utc = datetime.now(timezone.utc)
+    db.users.update_one(
+        {"_id": user_id},
+        {"$set": {"password": hashed, "password_changed_at": now_utc, "last_active": now_utc}},
+    )
 
-    return jsonify({"message": "Password updated successfully"}), 200
+    # Tokens issued before this moment are no longer accepted, so hand back a fresh
+    # one for the session that made the change.
+    token = create_access_token(user_id=str(user_id), role=user.get("role", "user"))
+    return jsonify({"message": "Password updated successfully", "access_token": token}), 200

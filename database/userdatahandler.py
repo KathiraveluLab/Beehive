@@ -212,6 +212,11 @@ def _build_user_id_query(user_id):
 
 def search_and_filter_images(user_id, search_query=None, sentiment=None, from_date=None, to_date=None, 
                              sort_by='date', sort_order='desc', limit=12, offset=0):
+    # Parse the dates first so a bad value raises ValueError for the route to turn into a 400,
+    # instead of being swallowed below and shown as "no results".
+    from_dt = _parse_iso_date(from_date, 'from') if from_date else None
+    to_dt = _parse_iso_date(to_date, 'to') if to_date else None
+
     try:
         query = _build_user_id_query(user_id)
         update_last_seen(user_id)
@@ -221,14 +226,12 @@ def search_and_filter_images(user_id, search_query=None, sentiment=None, from_da
         if sentiment and sentiment.strip():
             query['sentiment'] = sentiment.strip()
         
-        if from_date or to_date:
+        if from_dt or to_dt:
             date_query = {}
-            if from_date:
-                from_dt = _parse_iso_date(from_date, 'from')
+            if from_dt:
                 date_query['$gte'] = from_dt
-            
-            if to_date:
-                to_dt = _parse_iso_date(to_date, 'to')
+
+            if to_dt:
                 # Use the date as-is since frontend now sends with time
                 date_query['$lte'] = to_dt
             
@@ -633,33 +636,12 @@ def get_recent_uploads(page=1, limit=10, username_filter=None, from_date=None, e
                 {"$limit": limit}
             ])
         else:
-            # If sorting by date, we can paginate FIRST, then join only for the result set (much faster)
+            # If sorting by date, we can paginate FIRST, then resolve usernames for
+            # just the result set below (at most `limit` documents).
             data_pipeline.extend([
                 {"$sort": sort_criteria},
                 {"$skip": offset},
                 {"$limit": limit},
-                {
-                    "$set": {
-                        "user_id_obj": {
-                            "$convert": {
-                                "input": "$user_id",
-                                "to": "objectId",
-                                "onError": None,
-                                "onNull": None
-                            }
-                        }
-                    }
-                },
-                {
-                    "$lookup": {
-                        "from": beehive_user_collection.name,
-                        "localField": "user_id_obj",
-                        "foreignField": "_id",
-                        "as": "user_mapping"
-                    }
-                },
-                {"$set": {"user_mapping": {"$first": "$user_mapping"}}},
-                {"$set": {"username": {"$ifNull": ["$user_mapping.username", "Unknown User"]}}},
             ])
 
         # Execute single aggregation with $facet for count + data
@@ -677,10 +659,32 @@ def get_recent_uploads(page=1, limit=10, username_filter=None, from_date=None, e
         total_count = result["total"][0]["count"] if result["total"] else 0
         uploads = result["data"]
 
+        # Resolve usernames for uploads the pipeline did not join (date sort).
+        # user_id may be stored as an ObjectId or as its string form.
+        lookup_ids = set()
+        for upload in uploads:
+            if upload.get('username'):
+                continue
+            uid = upload.get('user_id')
+            if isinstance(uid, ObjectId):
+                lookup_ids.add(uid)
+            elif isinstance(uid, str) and ObjectId.is_valid(uid):
+                lookup_ids.add(ObjectId(uid))
+        usernames = {}
+        if lookup_ids:
+            for u in beehive_user_collection.find(
+                {"_id": {"$in": list(lookup_ids)}}, {"username": 1}
+            ):
+                usernames[str(u["_id"])] = u.get("username")
+
         uploads_list = []
         for upload in uploads:
             user_id = upload.get('user_id')
-            user_name = upload.get('username') or "Unknown User"
+            user_name = (
+                upload.get('username')
+                or usernames.get(str(user_id))
+                or "Unknown User"
+            )
             uploads_list.append({
                 'id': str(upload['_id']),
                 'title': upload.get('title', ''),
