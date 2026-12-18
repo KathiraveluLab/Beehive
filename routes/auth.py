@@ -371,8 +371,6 @@ def set_password():
         email = validate_email(data.get("email"))
         password = sanitize_string(data.get("password"), check_operators=False)
         purpose = sanitize_string(data.get("purpose"), field_name="purpose").lower()
-        if purpose not in ["signup", "reset"]:
-            return jsonify({"error": "Invalid purpose"}), 400
     except ValidationError as e:
         current_app.logger.warning("SET PASSWORD VALIDATION ERROR")
         return jsonify({"error": str(e)}), 400
@@ -430,9 +428,6 @@ def set_password():
 
         user_id = existing_user["_id"]
         role = existing_user.get("role", "user")
-
-    else:
-        return jsonify({"error": "Invalid purpose"}), 400
 
     token = create_access_token(
         user_id=str(user_id),
