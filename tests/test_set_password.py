@@ -15,6 +15,11 @@ import pytest
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _verified_otp_record():
+    """A fresh verified OTP session, as left behind by /verify-otp."""
+    return {"verified": True, "verified_at": datetime.now(timezone.utc)}
+
+
 def _post_set_password(client, payload):
     """Helper to POST JSON to /api/auth/set-password."""
     return client.post(
@@ -101,6 +106,7 @@ def test_set_password_reset_success(mock_token, mock_db, client):
         "email": "user@example.com",
         "role": "user",
     }
+    mock_db.email_otps.find_one.return_value = _verified_otp_record()
 
     resp = _post_set_password(client, {
         "email": "user@example.com",
@@ -137,9 +143,11 @@ def test_set_password_reset_user_not_found(mock_db, client):
 @patch("routes.auth.is_admin_email", return_value=False)
 @patch("routes.auth.db")
 @patch("routes.auth.create_access_token", return_value="mock-jwt-token")
-def test_set_password_signup_success(mock_admin, mock_db, mock_token, client):
+def test_set_password_signup_success(mock_token, mock_db, mock_admin, client):
     """Successful signup via set-password returns a new access token."""
     mock_db.users.find_one.return_value = None  # no existing user
+    mock_db.users.find.return_value = []  # username not taken
+    mock_db.email_otps.find_one.return_value = _verified_otp_record()
     mock_db.users.insert_one.return_value = MagicMock(inserted_id="new-id-123")
 
     resp = _post_set_password(client, {
@@ -151,6 +159,22 @@ def test_set_password_signup_success(mock_admin, mock_db, mock_token, client):
     data = resp.get_json()
     assert data["access_token"] == "mock-jwt-token"
     assert data["role"] == "user"
+    mock_db.users.insert_one.assert_called_once()
+
+
+@patch("routes.auth.db")
+def test_set_password_reset_requires_verified_otp(mock_db, client):
+    """Reset without a verified OTP session must not change the password."""
+    mock_db.users.find_one.return_value = {"_id": "abc123", "email": "user@example.com"}
+    mock_db.email_otps.find_one.return_value = None
+
+    resp = _post_set_password(client, {
+        "email": "user@example.com",
+        "password": "newsecurepassword",
+        "purpose": "reset",
+    })
+    assert resp.status_code == 403
+    mock_db.users.update_one.assert_not_called()
 
 
 @patch("routes.auth.db")

@@ -636,33 +636,12 @@ def get_recent_uploads(page=1, limit=10, username_filter=None, from_date=None, e
                 {"$limit": limit}
             ])
         else:
-            # If sorting by date, we can paginate FIRST, then join only for the result set (much faster)
+            # If sorting by date, we can paginate FIRST, then resolve usernames for
+            # just the result set below (at most `limit` documents).
             data_pipeline.extend([
                 {"$sort": sort_criteria},
                 {"$skip": offset},
                 {"$limit": limit},
-                {
-                    "$set": {
-                        "user_id_obj": {
-                            "$convert": {
-                                "input": "$user_id",
-                                "to": "objectId",
-                                "onError": None,
-                                "onNull": None
-                            }
-                        }
-                    }
-                },
-                {
-                    "$lookup": {
-                        "from": beehive_user_collection.name,
-                        "localField": "user_id_obj",
-                        "foreignField": "_id",
-                        "as": "user_mapping"
-                    }
-                },
-                {"$set": {"user_mapping": {"$first": "$user_mapping"}}},
-                {"$set": {"username": {"$ifNull": ["$user_mapping.username", "Unknown User"]}}},
             ])
 
         # Execute single aggregation with $facet for count + data
@@ -680,10 +659,32 @@ def get_recent_uploads(page=1, limit=10, username_filter=None, from_date=None, e
         total_count = result["total"][0]["count"] if result["total"] else 0
         uploads = result["data"]
 
+        # Resolve usernames for uploads the pipeline did not join (date sort).
+        # user_id may be stored as an ObjectId or as its string form.
+        lookup_ids = set()
+        for upload in uploads:
+            if upload.get('username'):
+                continue
+            uid = upload.get('user_id')
+            if isinstance(uid, ObjectId):
+                lookup_ids.add(uid)
+            elif isinstance(uid, str) and ObjectId.is_valid(uid):
+                lookup_ids.add(ObjectId(uid))
+        usernames = {}
+        if lookup_ids:
+            for u in beehive_user_collection.find(
+                {"_id": {"$in": list(lookup_ids)}}, {"username": 1}
+            ):
+                usernames[str(u["_id"])] = u.get("username")
+
         uploads_list = []
         for upload in uploads:
             user_id = upload.get('user_id')
-            user_name = upload.get('username') or "Unknown User"
+            user_name = (
+                upload.get('username')
+                or usernames.get(str(user_id))
+                or "Unknown User"
+            )
             uploads_list.append({
                 'id': str(upload['_id']),
                 'title': upload.get('title', ''),

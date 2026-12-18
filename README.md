@@ -38,7 +38,7 @@ For instructions to configure and run this project locally, see the [setup.md](d
 
 ## Contributing  
 
-`dev` branch is our primary development branch. The `main` branch is our stable branch. Please create pull requests against the dev branch if you are contributing to ongoing development. For specific contribution guidelines, see the [contributing.md](docs/contributing.md).
+Please see the [contributing.md](docs/contributing.md).
 
 
 ## Citation
