@@ -108,8 +108,9 @@ def get_all_analytics():
             "users": user_data
         }), 200
 
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    except ValueError:
+        logger.warning("Invalid analytics query parameters", exc_info=True)
+        return jsonify({"error": "Invalid request parameters"}), 400
     except Exception:
         logger.error("Error fetching analytics", exc_info=True)
         return jsonify({"error": "Failed to fetch analytics data"}), 500
