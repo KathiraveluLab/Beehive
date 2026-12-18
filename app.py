@@ -292,38 +292,44 @@ def _validate_audio_size(size_bytes):
 def _decode_audio_data(audio_data):
     """
     Validates and decodes a base64 audio data URL.
-    Returns (bytes, None) when valid or (None, response) when invalid.
+    Returns (bytes, mime, None) when valid or (None, None, response) when invalid.
+    The error response is kept in its own slot so user-derived values never
+    flow into the HTTP response path.
     """
     match = AUDIO_DATA_URL_RE.match(audio_data.strip()) if audio_data else None
     if not match:
-        return None, (jsonify({"error": "Invalid audio data URL format"}), 400)
+        return None, None, (jsonify({"error": "Invalid audio data URL format"}), 400)
 
     mime_type = match.group("mime").lower()
-    base_mime = mime_type.split(";")[0].strip()
-    if base_mime not in ALLOWED_AUDIO_MIME_TYPES:
-        return None, (jsonify({"error": "Unsupported audio MIME type"}), 400)
+    requested_mime = mime_type.split(";")[0].strip()
+    # Use the server-side allowlist value rather than the user-supplied string
+    base_mime = next(
+        (m for m in ALLOWED_AUDIO_MIME_TYPES if m == requested_mime), None
+    )
+    if base_mime is None:
+        return None, None, (jsonify({"error": "Unsupported audio MIME type"}), 400)
 
     b64_payload = match.group("data").strip()
     estimated_size = (len(b64_payload) * 3) // 4
     size_error = _validate_audio_size(estimated_size)
     if size_error:
-        return None, size_error
+        return None, None, size_error
 
     try:
         audio_binary = base64.b64decode(b64_payload, validate=True)
     except (binascii.Error, ValueError):
-        return None, (jsonify({"error": "Audio data is not valid base64"}), 400)
+        return None, None, (jsonify({"error": "Audio data is not valid base64"}), 400)
 
     size_error = _validate_audio_size(len(audio_binary))
     if size_error:
-        return None, size_error
+        return None, None, size_error
 
     if base_mime.startswith("audio/wav") and not (
         audio_binary.startswith(b"RIFF") and audio_binary[8:12] == b"WAVE"
     ):
-        return None, (jsonify({"error": "Audio content validation failed"}), 400)
+        return None, None, (jsonify({"error": "Audio content validation failed"}), 400)
 
-    return audio_binary, base_mime
+    return audio_binary, base_mime, None
 
 
 def _validate_audio_file_upload(audio_file):
@@ -449,11 +455,9 @@ def upload_images():
         audio_binary = None
         audio_mime = None
         if audio_data:
-            audio_binary, audio_mime_or_error = _decode_audio_data(audio_data)
-            if not isinstance(audio_binary, (bytes, bytearray)):
-                # audio_mime_or_error holds the response tuple in this case
-                return audio_mime_or_error
-            audio_mime = audio_mime_or_error  # safe: decode returns mime on success
+            audio_binary, audio_mime, audio_error = _decode_audio_data(audio_data)
+            if audio_error is not None:
+                return audio_error
         elif audio_file:
             audio_error = _validate_audio_file_upload(audio_file)
             if audio_error:
