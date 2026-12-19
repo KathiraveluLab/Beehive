@@ -10,30 +10,30 @@ click==8.1.8
 blinker==1.9.0
 
 # Database
-pymongo==4.18.2
-dnspython==2.7.0
+pymongo==4.18.3
+dnspython==2.9.2
 
 # Authentication & OAuth
-Authlib==1.6.12
+Authlib==1.9.1
 google-api-core==2.24.1
 google-api-python-client==2.160.0
 google-auth==2.38.0
 google-auth-httplib2==0.2.0
 google-auth-oauthlib==1.2.1
 googleapis-common-protos==1.66.0
-oauthlib==4.0.0
+oauthlib==4.0.1
 
 # HTTP & Networking
 requests==2.33.0
 requests-oauthlib==2.0.0
 urllib3==2.8.0
 httplib2==0.32.0
-certifi==2025.1.31
+certifi==2026.10.18
 charset-normalizer==3.4.1
 idna==3.15
 
 # Image processing & PDFs
-Pillow==12.3.0
+Pillow==13.0.0
 PyMuPDF==1.24.14
 
 # Utilities
@@ -41,7 +41,7 @@ python-dotenv==1.2.2
 cachetools==5.5.1
 proto-plus==1.26.0
 protobuf==5.29.6
-pyasn1==0.6.4
+pyasn1==0.6.5
 pyasn1_modules==0.4.1
 pyparsing==3.2.1
 uritemplate==4.1.1
@@ -51,7 +51,7 @@ cffi==2.0.0
 
 # Development & Testing tools
 bcrypt==4.2.1
-black==26.3.1
+black==26.10.1
 flake8==7.1.1
 isort==5.13.2
 pre-commit==4.0.1
