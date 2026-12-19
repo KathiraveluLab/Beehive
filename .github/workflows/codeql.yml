@@ -1,4 +1,4 @@
-name: CodeQL
+name: "CodeQL Advanced"
 
 # Advanced setup replacing CodeQL default setup.
 # No path filters on purpose: every PR gets an analysis for every language,
@@ -10,7 +10,7 @@ on:
   pull_request:
     branches: [main, dev]
   schedule:
-    - cron: "27 4 * * 1" # weekly, Monday 04:27 UTC
+    - cron: "27 23 * * 5" # weekly, Friday 23:27 UTC
   workflow_dispatch:
 
 permissions: {}
@@ -23,22 +23,30 @@ jobs:
     permissions:
       actions: read
       contents: read
+      packages: read
       security-events: write
     strategy:
       fail-fast: false
       matrix:
         # Same languages default setup scanned; the categories below match
         # default setup's (/language:<lang>) so existing alerts carry over.
-        language: [actions, javascript-typescript, python]
+        include:
+          - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+          build-mode: ${{ matrix.build-mode }}
+          # To add more queries: queries: security-extended,security-and-quality
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
